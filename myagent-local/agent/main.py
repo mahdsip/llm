@@ -248,8 +248,9 @@ def main() -> None:
             console.print("[dim]Hasta luego.[/dim]")
             break
 
-        with console.status("[bold green]Pensando…[/bold green]"):
-            response = agent(user_input)
+        # Sin spinner (Live): ocultaba el prompt de confirmación de --safe.
+        console.print("[dim]Pensando…[/dim]")
+        response = agent(user_input)
 
         console.print(f"\n[bold green]Agente:[/bold green] {response}\n")
 
