@@ -1,0 +1,12 @@
+# MCP_Settings_File de ejemplo (solo valores de marcador de posición).
+# Copia este archivo a <Private_Config_Dir>/mcp_servers.yml y ajusta los valores.
+# La clave MCP debe ser distinta de la clave de administración.
+# El alias debe ser idéntico al alias del host en hosts.yml.
+- alias: mcpserver
+  hostname: mcpserver.local
+  # Usuario de servicio MCP (no el usuario administrador de hosts.yml); marcador de posición.
+  ssh_user: familia-mcp
+  mcp_key_path: ~/.ssh/id_ed25519_myagent_mcp
+  known_hosts_path: ~/.config/myagent-homelab/known_hosts.mcpserver
+  command: /opt/familia-mcp/venv/bin/familia-mcp
+  timeout_seconds: 20

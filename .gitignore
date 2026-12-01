@@ -16,6 +16,28 @@ env/
 
 # Variables de entorno
 .env
+.env.*
+!.env.example
+
+# Homelab: configuración real y secretos (solo se rastrean los *.example.*)
+hosts.yml
+mcp_servers.yml
+myagent-homelab/
+.config/myagent-homelab/
+known_hosts.*
+audit.log
+
+# Claves SSH privadas
+id_rsa
+id_rsa_*
+id_ed25519
+id_ed25519_*
+id_ecdsa
+id_ecdsa_*
+id_dsa
+!id_*.pub
+*.pem
+*.key
 
 # Índice FAISS (generado en tiempo de ejecución)
 .rag_index/
@@ -30,3 +52,6 @@ qdrant_data/
 
 # Agent working notes
 .agents/
+
+# Datos de Hypothesis (tests de propiedades)
+.hypothesis/

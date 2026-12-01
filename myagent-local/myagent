@@ -12,10 +12,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # ---- Verificar que Ollama está en marcha --------------------------
-# --help y --list-models no necesitan Ollama
+# --help, --list-models y los subcomandos de configuración no necesitan Ollama
+# (doctor comprueba Ollama por sí mismo)
 _needs_ollama=true
 for arg in "$@"; do
-    case "$arg" in --help|-h|--list-models) _needs_ollama=false; break ;; esac
+    case "$arg" in
+        --help|-h|--list-models|ssh-setup|mcp-key-setup|discover-hosts|host|list-tools|doctor|install-profile|repo-setup|scan-history|rag)
+            _needs_ollama=false; break ;;
+    esac
 done
 
 if $_needs_ollama && ! curl -s http://localhost:11434 >/dev/null 2>&1; then

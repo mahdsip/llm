@@ -10,6 +10,7 @@ de documentos dinámicas.
 """
 
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -38,6 +39,32 @@ MYAGENT_MODEL: str = os.getenv("MYAGENT_MODEL", MODELS["qwen"])
 # ---------------------------------------------------------------------------
 QDRANT_URL: str = os.getenv("QDRANT_URL", "http://localhost:6333")
 QDRANT_COLLECTION: str = os.getenv("QDRANT_COLLECTION", "myagent_docs")
+
+
+def _read_qdrant_api_key() -> str | None:
+    """API key de Qdrant: QDRANT_API_KEY o, si no, la línea
+    QDRANT__SERVICE__API_KEY=... de <Private_Config_Dir>/qdrant.env
+    (el mismo fichero que usa el servicio de Qdrant)."""
+    key = os.getenv("QDRANT_API_KEY")
+    if key:
+        return key
+    private_dir = os.getenv("MYAGENT_HOMELAB_DIR") or os.path.expanduser("~/.config/myagent-homelab")
+    try:
+        with open(os.path.join(private_dir, "qdrant.env"), encoding="utf-8") as fh:
+            for line in fh:
+                name, _, value = line.strip().partition("=")
+                if name == "QDRANT__SERVICE__API_KEY" and value:
+                    return value.strip().strip('"')
+    except OSError:
+        pass
+    return None
+
+
+QDRANT_API_KEY: str | None = _read_qdrant_api_key()
+# Estado de la sincronización (rutas de documentos privados: fuera del repo)
+RAG_MANIFEST_PATH = Path(
+    os.path.expanduser(os.getenv("MYAGENT_RAG_MANIFEST", "~/.local/share/myagent/rag_manifest.json"))
+)
 
 # Modelo de embeddings servido por Ollama
 EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "nomic-embed-text")

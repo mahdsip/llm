@@ -64,7 +64,8 @@ cd myagent-local
 ./myagent -m deepseek                  # DeepSeek-R1 32B
 ./myagent -m glm                       # GLM-4 9B
 ./myagent -m qwen --rag --ingest ./docs/   # con RAG
-./myagent --safe -m qwen               # modo seguro (confirmación en bash_exec)
+./myagent -m qwen                      # modo seguro por defecto (confirmación en bash_exec)
+./myagent --unsafe -m qwen             # desactiva la confirmación en bash_exec
 ./myagent --list-models
 ```
 
@@ -131,7 +132,7 @@ Si tu GPU lo soporta y no ves mejora, prueba `OLLAMA_FLASH_ATTENTION=1 ./myagent
 
 ### Por qué Qdrant
 
-Qdrant ofrece upserts incrementales: cuando un documento cambia, solo ese chunk se re-ingest, sin tocar el resto del índice. Esto encaja con colecciones de documentos que evolucionan (notas, código fuente, documentación viva).
+Qdrant permite actualizar el índice documento a documento: cuando un fichero cambia se borran sus fragmentos y se insertan los nuevos, sin tocar el resto. Esto encaja con colecciones de documentos que evolucionan (notas, código fuente, documentación viva).
 
 ### Por qué no FAISS
 
@@ -139,19 +140,40 @@ Qdrant ofrece upserts incrementales: cuando un documento cambia, solo ese chunk 
 
 ### Arrancar Qdrant
 
+Dos opciones:
+
+- **Binario oficial como servicio de usuario** (sin Docker ni sudo). Es lo que usa el autor: build `musl` (la `gnu` pide una glibc más nueva que Ubuntu 24.04) en `~/.local/bin/qdrant`, datos en `~/.local/share/qdrant` y `~/.config/systemd/user/qdrant.service`. Escucha solo en `127.0.0.1` y exige API key.
+- **Docker**: `docker compose --profile optional up qdrant`.
+
+La API key va en `<Private_Config_Dir>/qdrant.env` (permisos `600`) con la línea `QDRANT__SERVICE__API_KEY=...`. El servicio la carga con `EnvironmentFile=` y `myagent` la lee del mismo fichero (o de `QDRANT_API_KEY`). Sin API key, cualquier usuario del equipo podría leer el índice por `localhost`.
+
+### Carpetas indexadas y sincronización
+
 ```bash
-docker compose --profile optional up qdrant
+./myagent rag add ~/Documents     # añade una carpeta a las fuentes
+./myagent rag list                # fuentes, formatos y estado del índice
+./myagent rag sync                # indexa lo nuevo o modificado y borra lo eliminado
+./myagent rag remove ~/Documents  # sus fragmentos se borran en el próximo sync
 ```
 
-El servicio queda disponible en `http://localhost:6333`. La UI de administración está en `http://localhost:6333/dashboard`.
+Las fuentes se guardan en `<Private_Config_Dir>/rag_sources.yml` (rutas reales: fuera del repositorio). `--ingest CARPETA` sigue funcionando: añade la carpeta a las fuentes, la indexa y abre el chat con `--rag`.
 
-### Ingestar documentos
+Cómo se mantiene al día el índice:
 
-```bash
-./myagent --ingest ./docs/ -m qwen --rag
-```
+- **Nuevo o modificado:** se borran sus fragmentos anteriores y se indexa otra vez. Primero se comparan tamaño y fecha; si cambian, el SHA-256.
+- **Borrado, movido o excluido:** sus fragmentos se eliminan del índice.
+- **Carpeta quitada con `rag remove`:** todos sus fragmentos se eliminan en el siguiente `rag sync`.
+- **Carpeta que no existe en ese momento** (disco sin montar): no se toca su índice.
+- **Interrupción** (`systemctl stop`, Ctrl+C): se guarda el progreso y no se borra nada; la siguiente ejecución continúa.
+- **Colección perdida en Qdrant:** se reindexa todo desde cero.
 
-El flag `--ingest` recorre el directorio, genera chunks, crea embeddings con `nomic-embed-text` (descargado automáticamente si no está) y los almacena en Qdrant. Las ejecuciones sucesivas solo actualizan los documentos modificados.
+El estado vive en `~/.local/share/myagent/rag_manifest.json` (`MYAGENT_RAG_MANIFEST`), con permisos `600`.
+
+**Formatos:** `.txt .md .rst .csv .tsv .log`, `.pdf`, `.docx`, `.xlsx .xlsm .xls` y `.pptx` con librerías Python; `.doc .odt .rtf .ods .odp .ppt` convirtiéndolos antes con LibreOffice (`soffice --headless`), si está instalado. Se ignoran los ficheros y carpetas ocultos, los enlaces simbólicos, los bloqueos de Office (`~$*`) y las copias en conflicto de Nextcloud. Límites por fichero, configurables en `rag_sources.yml`: `max_file_mb` (50) y `max_text_chars` (200.000; se indexa el principio del texto). Los PDF escaneados sin capa de texto quedan como "sin texto": no hay OCR.
+
+**Coste:** los embeddings van a unos 1.700 tokens/s en un i9-12900HK, igual en CPU que en la Iris Xe. Una primera indexación de varios miles de documentos lleva horas; las siguientes solo procesan lo que ha cambiado.
+
+Para ejecutarlo a diario, un timer de systemd de usuario puede lanzar `myagent rag sync` con prioridad baja (`Nice=15`, `IOSchedulingClass=idle`) y `Persistent=true`.
 
 ### Modelo de embeddings
 
@@ -251,10 +273,109 @@ El agente dispone de la herramienta `bash_exec`, que puede ejecutar cualquier co
 - Ejecutar procesos arbitrarios.
 - Acceder a la red desde la terminal.
 
-**Nuevo: flag `--safe`**
-Puedes añadir `--safe` al arrancar myagent para que el agente pida confirmación `[s/N]` antes de ejecutar cada comando con `bash_exec`. Recomendado cuando trabajas en directorios importantes: `./myagent --safe -m qwen`
+**Modo seguro (predeterminado) y `--unsafe`**
+El modo seguro está activo por defecto: el agente pide confirmación `[s/N]` antes de ejecutar cada comando con `bash_exec`. Los comandos destructivos piden confirmación siempre. Para desactivarlo explícitamente usa `--unsafe`: `./myagent --unsafe -m qwen`. El flag `--safe` se conserva como alias obsoleto sin efecto.
 
 `bash_exec` está diseñado para uso **local y personal**, con el usuario presente en la sesión. No lo expongas a entradas no confiables ni lo ejecutes en servidores compartidos o con permisos elevados. El timeout de 30 s y el truncado de salida limitan el impacto de bucles o salidas masivas, pero no la superficie de ataque general.
+
+---
+
+## Agente de homelab (SSH, MCP, doctor)
+
+`myagent` también administra los Raspberry Pi del homelab por SSH y consume servidores MCP. En este repositorio solo hay **marcadores de posición**: nombres `*.local`, sin IPs ni valores reales. Los valores reales viven en el `Private_Config_Dir`, fuera de cualquier repositorio git.
+
+> El contenido de las Homelab_Notes (carpeta `homelab` de NextCloudPi) **no se almacena en este repositorio**. Su ruta local se indica con `MYAGENT_HOMELAB_NOTES_PATH` o con el fichero `notes_path` dentro del `Private_Config_Dir`.
+
+### Instalación
+
+```bash
+cd myagent-local
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+chmod +x myagent
+./myagent host init      # crea hosts.yml desde hosts.example.yml
+./myagent doctor         # comprueba la configuración
+```
+
+### Configuración SSH
+
+| Subcomando | Función |
+|---|---|
+| `./myagent ssh-setup [ALIAS...] [--harden]` | Instala la Admin_Key SSH en los Pi_Host del inventario (por defecto, todos). `--harden` desactiva la autenticación por contraseña tras verificar la clave. |
+| `./myagent mcp-key-setup ALIAS` | Instala la MCP_Key en el host del servidor MCP con comando forzado (clave restringida) y fija `known_hosts`. |
+| `./myagent discover-hosts [--network CIDR]` | Descubre hosts SSH `.local` (por defecto la /24 local) y añade los seleccionados al inventario. |
+| `./myagent host init [--force]` | Crea `hosts.yml` en el `Private_Config_Dir` a partir de `hosts.example.yml`. `--force` sobrescribe uno existente. |
+
+La Admin_Key (`id_ed25519_myagent_admin`, sobrescribible con `MYAGENT_ADMIN_KEY`) y la MCP_Key (`id_ed25519_myagent_mcp`) son claves distintas.
+
+### Configuración MCP
+
+Los servidores MCP se alcanzan por SSH con transporte stdio hacia `mcpserver.local`, usando la MCP_Key restringida por comando forzado (solo puede lanzar el servidor MCP, sin shell). La configuración está en `<Private_Config_Dir>/mcp_servers.yml`; la plantilla es `myagent-local/mcp_servers.example.yml`:
+
+```yaml
+- alias: mcpserver
+  hostname: mcpserver.local
+  ssh_user: familia-mcp
+  mcp_key_path: ~/.ssh/id_ed25519_myagent_mcp
+  known_hosts_path: ~/.config/myagent-homelab/known_hosts.mcpserver
+  command: /opt/familia-mcp/venv/bin/familia-mcp
+  timeout_seconds: 20
+```
+
+Pasos: copia la plantilla al `Private_Config_Dir`, ajusta los valores, ejecuta `./myagent mcp-key-setup mcpserver` y verifica con `./myagent list-tools` (lista las herramientas MCP por servidor).
+
+Notas:
+
+- El `alias` debe ser idéntico en `hosts.yml` y en `mcp_servers.yml` (en los ejemplos, `mcpserver`).
+- `ssh_user: familia-mcp` es el usuario de servicio MCP (marcador de posición), distinto del usuario administrador de `hosts.yml`.
+- `mcp-key-setup` entra con la Admin_Key como usuario administrador y, mediante `sudo`, añade la clave MCP restringida (`restrict,command="..."`) al `~familia-mcp/.ssh/authorized_keys` del usuario MCP. Nunca sobrescribe el fichero: conserva las claves existentes, como la clave del proxy OVOS.
+
+### Private_Config_Dir y copia de seguridad
+
+Ubicación: `~/.config/myagent-homelab` por defecto, o la ruta de `MYAGENT_HOMELAB_DIR`. Debe estar fuera de cualquier repositorio git (si no, el agente se niega a usarlo). Permisos: directorio `700`, ficheros `600`.
+
+La Existing_Backup debe incluir (lista de `doctor.backup_paths()`):
+
+- el propio `Private_Config_Dir`
+- `<Private_Config_Dir>/hosts.yml`
+- `<Private_Config_Dir>/mcp_servers.yml`
+- `<Private_Config_Dir>/.env`
+- `~/.ssh/config` (fragmentos de configuración SSH, no claves)
+- `<Private_Config_Dir>/audit.log`
+
+**Las claves privadas SSH quedan excluidas** de la lista y no deben copiarse a la copia de seguridad.
+
+La copia de seguridad hacia `pidata.local` **ya existe**. El agente nunca crea ni restaura copias de seguridad; `doctor` solo comprueba que está accesible y muestra qué rutas debe cubrir.
+
+### `doctor`
+
+```bash
+./myagent doctor
+```
+
+Comprueba Ollama, claves SSH, inventario, servidores MCP, permisos del `Private_Config_Dir`, el hook pre-commit y la copia de seguridad. Muestra `PASS`/`FAIL` por comprobación, el comando de arreglo (`fix:`) para cada fallo y las rutas que debe incluir la Existing_Backup.
+
+### `install-profile` (steering global de Kiro)
+
+```bash
+./myagent install-profile [--force]
+```
+
+Instala el perfil de steering `homelab-profile.md` en `~/.kiro/steering` (steering global de Kiro). `--force` sobrescribe sin preguntar.
+
+### Secret_Scanner
+
+| Subcomando | Función |
+|---|---|
+| `./myagent repo-setup [RUTA]` | Instala el hook pre-commit del Secret_Scanner en el repositorio (por defecto, el directorio actual). El hook bloquea commits con secretos. |
+| `./myagent scan-history [RUTA]` | Busca secretos en todo el historial git. |
+
+Ejemplo: `./myagent repo-setup .` y después `./myagent scan-history .`.
+
+### Modo seguro y `--unsafe`
+
+El modo seguro es el predeterminado: cada `bash_exec` pide confirmación `[s/N]` y los comandos destructivos siempre la piden. `--unsafe` lo desactiva (`./myagent --unsafe`).
 
 ---
 
@@ -275,10 +396,15 @@ Todas las variables son opcionales; los valores por defecto funcionan para un us
 | `MYAGENT_MODEL` | `qwen2.5-coder:14b` | Modelo Ollama completo (o alias) usado cuando no se pasa `-m` |
 | `QDRANT_URL` | `http://localhost:6333` | URL completa del servidor Qdrant |
 | `QDRANT_COLLECTION` | `myagent_docs` | Nombre de la colección de vectores |
+| `QDRANT_API_KEY` | _(de `<Private_Config_Dir>/qdrant.env`)_ | API key de Qdrant |
+| `MYAGENT_RAG_MANIFEST` | `~/.local/share/myagent/rag_manifest.json` | Estado de la sincronización del RAG |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | Modelo de embeddings (via Ollama) |
 | `CHUNK_SIZE` | `768` | Tamaño de chunk en tokens para ingestión |
 | `CHUNK_OVERLAP` | `100` | Solapamiento entre chunks consecutivos |
 | `TOP_K` | `6` | Número de fragmentos recuperados en cada consulta RAG |
+| `MYAGENT_HOMELAB_DIR` | `~/.config/myagent-homelab` | Private_Config_Dir (fuera de cualquier repositorio git) |
+| `MYAGENT_HOMELAB_NOTES_PATH` | _(no definida)_ | Ruta local de las Homelab_Notes |
+| `MYAGENT_ADMIN_KEY` | `~/.ssh/id_ed25519_myagent_admin` | Ruta de la Admin_Key SSH |
 
 ---
 
@@ -294,7 +420,9 @@ llm/
 │   │   ├── tools.py               # Tools: bash_exec, file_read, file_write, list_dir, rag_search
 │   │   └── rag/
 │   │       ├── base.py            # Interfaz abstracta RAGBackend
-│   │       └── qdrant_rag.py      # Ingestión y consulta contra Qdrant
+│   │       ├── extract.py         # Texto de PDF, Word, Excel, PowerPoint y LibreOffice
+│   │       ├── sources.py         # Carpetas indexadas (rag_sources.yml) y filtros
+│   │       └── qdrant_rag.py      # Sincronización incremental y búsqueda en Qdrant
 │   ├── scripts/
 │   │   └── pull-models.sh         # Descarga de modelos Ollama
 │   ├── docker-compose.yml         # Servicios opcionales: Qdrant, OpenWebUI

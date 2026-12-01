@@ -1,0 +1,28 @@
+# Host_Inventory de ejemplo (solo valores de marcador de posición).
+# Copia este archivo a <Private_Config_Dir>/hosts.yml y ajusta los valores.
+# Usa nombres .local; nunca direcciones IP.
+- alias: mcpserver
+  hostname: mcpserver.local
+  ssh_user: your-ssh-user
+  role: mcp
+  deployment_allowed: true
+- alias: pidata
+  hostname: pidata.local
+  ssh_user: your-ssh-user
+  role: backup-data
+  deployment_allowed: false
+- alias: nextcloudpi
+  hostname: nextcloudpi.local
+  ssh_user: your-ssh-user
+  role: nextcloud
+  deployment_allowed: false
+- alias: pimonitor
+  hostname: pimonitor.local
+  ssh_user: your-ssh-user
+  role: monitoring
+  deployment_allowed: true
+- alias: openvoice
+  hostname: openvoice.local
+  ssh_user: your-ssh-user
+  role: voice
+  deployment_allowed: true
