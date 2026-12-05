@@ -40,3 +40,10 @@ def _guard_real_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     safe.mkdir(exist_ok=True)
     monkeypatch.setenv("HOME", str(safe))
     monkeypatch.delenv("MYAGENT_HOMELAB_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_local_embedding_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El .env local (cargado por agent.config) no debe cambiar el resultado de los tests."""
+    for var in ("MYAGENT_EMBED_LEGACY_NO_PREFIX", "EMBED_QUERY_PREFIX", "EMBED_DOC_PREFIX"):
+        monkeypatch.delenv(var, raising=False)

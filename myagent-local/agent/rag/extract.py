@@ -27,11 +27,16 @@ SOFFICE_EXTS = {
 }
 SUPPORTED_EXTS = TEXT_EXTS | NATIVE_EXTS | set(SOFFICE_EXTS)
 
+# Súbelo cuando el extractor aprenda a leer algo que antes no podía: los ficheros
+# que dieron error o salieron sin texto se reintentan en el siguiente sync.
+EXTRACTOR_VERSION = 3
+
 SOFFICE_TIMEOUT_S = 120
 
 # pypdf avisa por cada fuente o estructura rara de un PDF; con miles de PDFs
 # esos avisos llenan el registro sin aportar nada.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
+log = logging.getLogger(__name__)
 
 
 class UnsupportedFormatError(ValueError):
@@ -66,6 +71,39 @@ def extract_text(path: Path) -> str:
 # ----------------------------------------------------------------- formatos
 
 def _pdf(path: Path) -> str:
+    """pypdf y, si falla o no saca texto, pdftotext (poppler), que lee algunos
+    PDF que pypdf no entiende (filtros abreviados, streams mal cerrados...)."""
+    try:
+        text = _pdf_pypdf(path)
+    except UnsupportedFormatError:
+        raise
+    except Exception as exc:
+        alt = _pdf_poppler(path)
+        if alt is None:
+            raise
+        log.info("pypdf no pudo con %s (%s); usado pdftotext", path.name, exc)
+        return alt
+    if not text.strip():
+        return _pdf_poppler(path) or text
+    return text
+
+
+def _pdf_poppler(path: Path) -> str | None:
+    exe = shutil.which("pdftotext")
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, "-enc", "UTF-8", "-layout", str(path), "-"],
+                           capture_output=True, timeout=SOFFICE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
+        return None
+    pages = [p.strip() for p in r.stdout.decode("utf-8", errors="replace").split("\f")]
+    return "\n\n".join(f"[Página {i}]\n{t}" for i, t in enumerate(pages, 1) if t)
+
+
+def _pdf_pypdf(path: Path) -> str:
     from pypdf import PdfReader
 
     reader = PdfReader(str(path))
@@ -118,7 +156,17 @@ def _xlsx(path: Path) -> str:
 def _xls(path: Path) -> str:
     import xlrd
 
-    book = xlrd.open_workbook(str(path))
+    try:
+        book = xlrd.open_workbook(str(path))
+    except xlrd.XLRDError:
+        # Muchas aplicaciones exportan con extensión .xls un HTML o un
+        # "XML Spreadsheet 2003". xlrd solo lee el formato binario.
+        head = path.read_bytes()[:2048].lstrip().lower()
+        if head.startswith(b"<?xml") or b"urn:schemas-microsoft-com:office:spreadsheet" in head:
+            return _via_soffice(path, "xlsx", infilter="MS Excel 2003 XML")
+        if b"<html" in head or b"<table" in head:
+            return _html_text(path)
+        raise
     sheets = []
     for sh in book.sheets():
         rows = (sh.row_values(r) for r in range(sh.nrows))
@@ -141,7 +189,46 @@ def _pptx(path: Path) -> str:
     return "\n\n".join(slides)
 
 
-def _via_soffice(path: Path, target: str) -> str:
+def _html_text(path: Path) -> str:
+    """Texto de un HTML (celdas separadas por tabuladores, filas por líneas)."""
+    from html.parser import HTMLParser
+
+    class _P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.out, self.skip = [], 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("script", "style"):
+                self.skip += 1
+            elif tag in ("td", "th"):
+                self.out.append("\t")
+            elif tag in ("tr", "br", "p", "div", "li"):
+                self.out.append("\n")
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style") and self.skip:
+                self.skip -= 1
+
+        def handle_data(self, data):
+            if not self.skip:
+                self.out.append(data.strip())
+
+    raw = path.read_bytes()
+    text = None
+    for enc in ("utf-8", "cp1252"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    p = _P()
+    p.feed(text if text is not None else raw.decode("latin-1"))
+    lines = ("".join(p.out)).splitlines()
+    return "\n".join(line.strip("\t ") for line in lines if line.strip("\t "))
+
+
+def _via_soffice(path: Path, target: str, infilter: str | None = None) -> str:
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if not soffice:
         raise UnsupportedFormatError(f"Hace falta LibreOffice para leer {path.suffix}")
@@ -151,10 +238,17 @@ def _via_soffice(path: Path, target: str) -> str:
         profile = (tmpdir / "profile").as_uri()
         subprocess.run(
             [soffice, f"-env:UserInstallation={profile}", "--headless", "--norestore",
+             *([f"--infilter={infilter}"] if infilter else []),
              "--convert-to", target, "--outdir", str(tmpdir), str(path)],
             check=True, capture_output=True, timeout=SOFFICE_TIMEOUT_S,
         )
-        out = tmpdir / f"{path.stem}.{target}"
+        out = tmpdir / f"{path.stem}.{target.split(':')[0]}"
         if not out.exists():
             raise UnsupportedFormatError(f"LibreOffice no pudo convertir {path.name}")
-        return extract_text(out)
+        try:
+            return extract_text(out)
+        except Exception:
+            if target != "docx":
+                raise
+            # python-docx no entiende algunas tablas del Word convertido: texto plano.
+            return _via_soffice(path, "txt:Text (encoded):UTF8")

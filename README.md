@@ -52,7 +52,7 @@ chmod +x myagent
 ollama pull qwen2.5-coder:14b
 ollama pull deepseek-r1:32b
 ollama pull glm4:9b
-ollama pull nomic-embed-text   # necesario para RAG
+ollama pull qwen3-embedding:0.6b   # necesario para RAG
 ```
 
 ### Uso
@@ -169,15 +169,36 @@ Cómo se mantiene al día el índice:
 
 El estado vive en `~/.local/share/myagent/rag_manifest.json` (`MYAGENT_RAG_MANIFEST`), con permisos `600`.
 
-**Formatos:** `.txt .md .rst .csv .tsv .log`, `.pdf`, `.docx`, `.xlsx .xlsm .xls` y `.pptx` con librerías Python; `.doc .odt .rtf .ods .odp .ppt` convirtiéndolos antes con LibreOffice (`soffice --headless`), si está instalado. Se ignoran los ficheros y carpetas ocultos, los enlaces simbólicos, los bloqueos de Office (`~$*`) y las copias en conflicto de Nextcloud. Límites por fichero, configurables en `rag_sources.yml`: `max_file_mb` (50) y `max_text_chars` (200.000; se indexa el principio del texto). Los PDF escaneados sin capa de texto quedan como "sin texto": no hay OCR.
+**Formatos:** `.txt .md .rst .csv .tsv .log`, `.pdf`, `.docx`, `.xlsx .xlsm .xls` y `.pptx` con librerías Python; `.doc .odt .rtf .ods .odp .ppt` convirtiéndolos antes con LibreOffice (`soffice --headless`; para las presentaciones hace falta `libreoffice-impress`). Los PDF que pypdf no puede leer se intentan con `pdftotext` (poppler), y los `.xls` que en realidad son HTML o "XML Spreadsheet 2003" se leen como tales. Se ignoran los ficheros y carpetas ocultos, los enlaces simbólicos, los bloqueos de Office (`~$*`) y las copias en conflicto de Nextcloud. Límites por fichero, configurables en `rag_sources.yml`: `max_file_mb` (50) y `max_text_chars` (200.000; se indexa el principio del texto). Los PDF escaneados sin capa de texto quedan como "sin texto": no hay OCR. Los PDF con contraseña se registran como error. Cuando el extractor aprende a leer algo nuevo (`EXTRACTOR_VERSION` en `agent/rag/extract.py`), los ficheros que dieron error o salieron sin texto se reintentan en el siguiente `rag sync`.
 
-**Coste:** los embeddings van a unos 1.700 tokens/s en un i9-12900HK, igual en CPU que en la Iris Xe. Una primera indexación de varios miles de documentos lleva horas; las siguientes solo procesan lo que ha cambiado.
+**Secretos.** El índice se puede citar en las respuestas del agente, así que conviene excluir ficheros con claves (`exclude` en `rag_sources.yml`). Las exclusiones por defecto no los cubren: cada uno sabe dónde guarda los suyos.
 
-Para ejecutarlo a diario, un timer de systemd de usuario puede lanzar `myagent rag sync` con prioridad baja (`Nice=15`, `IOSchedulingClass=idle`) y `Persistent=true`.
+**Coste:** ver la velocidad de cada modelo en la tabla de abajo. Una primera indexación de varios miles de documentos lleva horas (unas 7 h para 36.600 fragmentos con `qwen3-embedding`); las siguientes solo procesan lo que ha cambiado (segundos o minutos).
+
+Para ejecutarlo a diario, un timer de systemd de usuario puede lanzar `myagent rag sync` con prioridad baja (`Nice=15`, `IOSchedulingClass=idle`) y `Persistent=true`. Si el equipo se suspende solo, conviene envolverlo en `systemd-inhibit --what=sleep --mode=block`: el bloqueo existe solo mientras dura ese proceso.
 
 ### Modelo de embeddings
 
-`nomic-embed-text` vía Ollama. Se descarga automáticamente en el primer `--ingest` si no está disponible. Dimensión: 768. No requiere GPU (funciona en CPU con velocidad aceptable).
+`qwen3-embedding:0.6b` vía Ollama (1024 dimensiones), con su instrucción de búsqueda delante de cada pregunta. Cada modelo tiene sus prefijos en `EMBED_PROFILES` (`agent/config.py`); usarlos mal o no usarlos empeora mucho la búsqueda.
+
+**Cómo se eligió.** Sobre fragmentos reales del índice del autor (mayoritariamente en español): 80 fragmentos objetivo de ficheros distintos y 1.000 distractores. Un LLM local (`gpt-oss`) escribió para cada objetivo la pregunta que alguien haría para encontrarlo, y se midió si el fichero correcto sale primero o entre los 5 primeros. Todo en local; el script no imprime contenido de documentos.
+
+| Modelo | Primero | Top 5 | MRR@10 | Velocidad de indexado* |
+|---|---|---|---|---|
+| `nomic-embed-text` (sin prefijos) | 11 % | 21 % | 0,15 | 2,8 frag/s |
+| `nomic-embed-text` (con prefijos) | 15 % | 24 % | 0,19 | 2,9 frag/s |
+| BM25 (solo palabras clave) | 36 % | 59 % | 0,45 | — |
+| `embeddinggemma` | 48 % | 68 % | 0,56 | 3,0 frag/s |
+| `bge-m3` | 51 % | 68 % | 0,58 | 1,2 frag/s |
+| **`qwen3-embedding:0.6b`** | **54 %** | **74 %** | **0,63** | 1,5 frag/s |
+
+\* i9-12900HK con la Iris Xe por Vulkan, fragmentos de ~768 tokens.
+
+- `nomic-embed-text` está entrenado sobre todo en inglés y apenas encuentra nada en documentos en español.
+- Combinar `qwen3-embedding` con BM25 (fusión de rankings) lo **empeora** (69 % en el top 5), así que no se usa búsqueda híbrida.
+- `embeddinggemma` es la alternativa si importa la velocidad: indexa el doble de rápido con un 6 % menos de acierto.
+
+**Cambiar de modelo.** Cada modelo tiene su propia colección (`myagent_docs_<modelo>`) y su manifiesto, así que la colección anterior sigue funcionando mientras se indexa la nueva. Si se intenta buscar o sincronizar una colección con otro modelo o con otros prefijos, `myagent` se niega con un error en vez de devolver resultados sin sentido.
 
 ---
 
@@ -395,10 +416,12 @@ Todas las variables son opcionales; los valores por defecto funcionan para un us
 | `OLLAMA_FLASH_ATTENTION` | _(no definida)_ | `1` para forzar Flash Attention, `0` para desactivarla |
 | `MYAGENT_MODEL` | `qwen2.5-coder:14b` | Modelo Ollama completo (o alias) usado cuando no se pasa `-m` |
 | `QDRANT_URL` | `http://localhost:6333` | URL completa del servidor Qdrant |
-| `QDRANT_COLLECTION` | `myagent_docs` | Nombre de la colección de vectores |
+| `QDRANT_COLLECTION` | `myagent_docs_<modelo>` | Nombre de la colección de vectores (una por modelo de embeddings) |
 | `QDRANT_API_KEY` | _(de `<Private_Config_Dir>/qdrant.env`)_ | API key de Qdrant |
-| `MYAGENT_RAG_MANIFEST` | `~/.local/share/myagent/rag_manifest.json` | Estado de la sincronización del RAG |
-| `EMBEDDING_MODEL` | `nomic-embed-text` | Modelo de embeddings (via Ollama) |
+| `MYAGENT_RAG_MANIFEST` | `~/.local/share/myagent/rag_manifest-<colección>.json` | Estado de la sincronización del RAG |
+| `EMBED_QUERY_PREFIX` / `EMBED_DOC_PREFIX` | _(según el modelo)_ | Sustituyen los prefijos de `EMBED_PROFILES` |
+| `MYAGENT_EMBED_LEGACY_NO_PREFIX` | _(no definida)_ | `1` para usar colecciones creadas sin prefijos |
+| `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | Modelo de embeddings (vía Ollama) |
 | `CHUNK_SIZE` | `768` | Tamaño de chunk en tokens para ingestión |
 | `CHUNK_OVERLAP` | `100` | Solapamiento entre chunks consecutivos |
 | `TOP_K` | `6` | Número de fragmentos recuperados en cada consulta RAG |

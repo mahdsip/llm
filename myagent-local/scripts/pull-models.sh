@@ -16,7 +16,7 @@ echo "[pull-models] glm4:9b listo."
 # ollama pull glm-4.7-flash
 
 echo "[pull-models] Descargando modelo de embeddings para RAG ..."
-ollama pull nomic-embed-text
-echo "[pull-models] nomic-embed-text listo."
+ollama pull qwen3-embedding:0.6b
+echo "[pull-models] qwen3-embedding:0.6b listo."
 
 echo "[pull-models] Todos los modelos descargados correctamente."

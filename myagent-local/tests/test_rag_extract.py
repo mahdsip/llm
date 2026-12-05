@@ -121,3 +121,48 @@ def test_sources_file_is_private(private_dir: Path, tmp_path: Path):
 def test_add_source_rejects_non_directory(private_dir: Path, tmp_path: Path):
     with pytest.raises(NotADirectoryError):
         sources.add_source(tmp_path / "no-existe")
+
+
+def test_xls_that_is_really_html(tmp_path: Path):
+    p = tmp_path / "informe.xls"
+    p.write_text("<html><body><table><tr><th>mes</th><th>horas</th></tr>"
+                 "<tr><td>nov</td><td>160</td></tr></table></body></html>", encoding="cp1252")
+    text = extract.extract_text(p)
+    assert "mes\thoras" in text and "nov\t160" in text
+
+
+@pytest.mark.skipif(not shutil.which("soffice"), reason="LibreOffice no instalado")
+def test_xls_that_is_really_xml_spreadsheet_2003(tmp_path: Path):
+    p = tmp_path / "consultas.xls"
+    p.write_text(
+        '<?xml version="1.0"?>\n<?mso-application progid="Excel.Sheet"?>\n'
+        '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" '
+        'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">'
+        '<Worksheet ss:Name="Datos"><Table><Row><Cell><Data ss:Type="String">consulta</Data></Cell>'
+        '<Cell><Data ss:Type="Number">42</Data></Cell></Row></Table></Worksheet></Workbook>')
+    text = extract.extract_text(p)
+    assert "consulta" in text and "42" in text
+
+
+@pytest.mark.skipif(not shutil.which("pdftotext") or not shutil.which("soffice"), reason="faltan poppler o LibreOffice")
+def test_pdf_falls_back_to_pdftotext(tmp_path: Path, monkeypatch):
+    import subprocess
+
+    src = tmp_path / "t.txt"
+    src.write_text("Texto que lee poppler")
+    profile = (tmp_path / "prof").as_uri()
+    subprocess.run(["soffice", f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",
+                    "--outdir", str(tmp_path), str(src)], check=True, capture_output=True, timeout=120)
+
+    def roto(path):
+        raise ValueError("filtro no soportado")
+
+    monkeypatch.setattr(extract, "_pdf_pypdf", roto)
+    assert "Texto que lee poppler" in extract.extract_text(tmp_path / "t.pdf")
+
+
+def test_pdf_error_without_poppler_is_reported(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(extract, "_pdf_pypdf", lambda p: (_ for _ in ()).throw(ValueError("roto")))
+    monkeypatch.setattr(extract, "_pdf_poppler", lambda p: None)
+    with pytest.raises(ValueError, match="roto"):
+        extract.extract_text(tmp_path / "x.pdf")

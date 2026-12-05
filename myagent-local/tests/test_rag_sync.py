@@ -218,3 +218,78 @@ def test_interrupted_sync_keeps_progress_and_does_not_prune(backend, docs, monke
     manifest = backend._load_manifest()
     assert str(docs / "sub" / "b.txt") in manifest  # no se podó nada
     assert len(_points_by_file(backend)) == 2
+
+
+def test_errors_are_retried_when_extractor_improves(backend, docs, monkeypatch):
+    sources.add_source(docs)
+    real = extract.extract_text
+
+    def boom(path):
+        if path.name == "a.md":
+            raise ValueError("formato no soportado todavía")
+        return real(path)
+
+    monkeypatch.setattr("agent.rag.qdrant_rag.extract_text", boom)
+    _sync(backend)
+    monkeypatch.setattr("agent.rag.qdrant_rag.extract_text", real)
+    assert _sync(backend).processed == 0  # misma versión: no se reintenta
+    monkeypatch.setattr("agent.rag.qdrant_rag.EXTRACTOR_VERSION", 99)
+    st = _sync(backend)
+    assert st.processed == 1 and backend._load_manifest()[str(docs / "a.md")]["status"] == "ok"
+
+
+def test_changing_embedding_model_on_same_collection_is_refused(backend, docs, tmp_path):
+    sources.add_source(docs)
+    _sync(backend)
+    other = QdrantBackend(
+        collection=COLLECTION,
+        embedding_model="otro-modelo",
+        manifest_path=backend.manifest_path,
+        client=backend._qdrant(),
+        embed_model=MockEmbedding(embed_dim=8),
+    )
+    with pytest.raises(RuntimeError, match="se creó con el modelo"):
+        other.sync_sources()
+    with pytest.raises(RuntimeError, match="se creó con el modelo"):
+        other.search("lo que sea")
+
+
+def test_prefixes_follow_the_model(monkeypatch):
+    from agent.config import embed_prefixes
+
+    monkeypatch.delenv("EMBED_QUERY_PREFIX", raising=False)
+    monkeypatch.delenv("EMBED_DOC_PREFIX", raising=False)
+    assert embed_prefixes("nomic-embed-text:latest") == ("search_query:", "search_document:")
+    assert embed_prefixes("bge-m3") == ("", "")
+    assert embed_prefixes("desconocido") == ("", "")
+    monkeypatch.setenv("EMBED_QUERY_PREFIX", "q:")
+    assert embed_prefixes("bge-m3")[0] == "q:"
+
+
+def test_legacy_manifest_without_signature_means_no_prefixes(backend, docs, monkeypatch):
+    import json as _json
+
+    sources.add_source(docs)
+    _sync(backend)
+    data = _json.loads(backend.manifest_path.read_text())
+    data.pop("embedding")
+    backend.manifest_path.write_text(_json.dumps(data))
+    monkeypatch.setenv("EMBED_QUERY_PREFIX", "")
+    monkeypatch.setenv("EMBED_DOC_PREFIX", "")
+    backend.embedding_model = "nomic-embed-text"
+    backend._check_embedding_model()  # sin prefijos: compatible
+    monkeypatch.delenv("EMBED_QUERY_PREFIX")
+    monkeypatch.delenv("EMBED_DOC_PREFIX")
+    with pytest.raises(RuntimeError):
+        backend._check_embedding_model()
+
+
+def test_legacy_flag_disables_prefixes(monkeypatch):
+    from agent.config import embed_prefixes
+
+    monkeypatch.delenv("EMBED_QUERY_PREFIX", raising=False)
+    monkeypatch.delenv("EMBED_DOC_PREFIX", raising=False)
+    monkeypatch.setenv("MYAGENT_EMBED_LEGACY_NO_PREFIX", "1")
+    assert embed_prefixes("nomic-embed-text") == ("", "")
+    monkeypatch.setenv("MYAGENT_EMBED_LEGACY_NO_PREFIX", "0")
+    assert embed_prefixes("qwen3-embedding:0.6b")[0].endswith("\nQuery:")

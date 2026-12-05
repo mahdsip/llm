@@ -55,6 +55,7 @@ from qdrant_client import QdrantClient  # noqa: E402
 
 from agent.config import (
     CHUNK_OVERLAP,
+    embed_prefixes,
     CHUNK_SIZE,
     EMBEDDING_MODEL,
     OLLAMA_HOST,
@@ -65,7 +66,7 @@ from agent.config import (
     TOP_K,
 )
 from agent.rag.base import RAGBackend
-from agent.rag.extract import extract_text
+from agent.rag.extract import EXTRACTOR_VERSION, extract_text
 from agent.rag.sources import SourcesConfig, is_under, iter_source_files, load_sources
 
 log = logging.getLogger(__name__)
@@ -133,9 +134,12 @@ class QdrantBackend(RAGBackend):
         if self._embed_model is None:
             from llama_index.embeddings.ollama import OllamaEmbedding
 
+            q_prefix, d_prefix = embed_prefixes(self.embedding_model)
             self._embed_model = OllamaEmbedding(
                 model_name=self.embedding_model,
                 base_url=self.ollama_host,
+                query_instruction=q_prefix or None,
+                text_instruction=d_prefix or None,
                 ollama_additional_kwargs={"keep_alive": "5m"},
             )
         return self._embed_model
@@ -153,14 +157,36 @@ class QdrantBackend(RAGBackend):
 
     # ------------------------------------------------------------ manifiesto
 
-    def _load_manifest(self) -> dict:
+    def _embed_signature(self) -> str:
+        q, d = embed_prefixes(self.embedding_model)
+        return json.dumps([self.embedding_model, q, d], ensure_ascii=False)
+
+    def _read_manifest(self) -> dict:
         try:
             data = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         if data.get("version") != MANIFEST_VERSION or data.get("collection") != self.collection:
             return {}
-        return data.get("files", {})
+        return data
+
+    def _load_manifest(self) -> dict:
+        return self._read_manifest().get("files", {})
+
+    def _check_embedding_model(self) -> None:
+        """Una colección solo puede tener vectores de un modelo (y unos prefijos)."""
+        data = self._read_manifest()
+        if not data:
+            return
+        # Manifiestos anteriores a esta comprobación: siempre nomic-embed-text sin prefijos.
+        sig = data.get("embedding") or json.dumps(["nomic-embed-text", "", ""])
+        if sig != self._embed_signature():
+            model = json.loads(sig)[0]
+            raise RuntimeError(
+                f"La colección {self.collection} se creó con el modelo {model} (o con otros prefijos) "
+                f"y ahora se usa {self.embedding_model}. Usa otra colección (QDRANT_COLLECTION) "
+                "o borra esta para reindexar."
+            )
 
     def _save_manifest(self, files: dict) -> None:
         self.manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -168,7 +194,8 @@ class QdrantBackend(RAGBackend):
         tmp = self.manifest_path.with_suffix(".tmp")
         tmp.write_text(
             json.dumps(
-                {"version": MANIFEST_VERSION, "collection": self.collection, "files": files},
+                {"version": MANIFEST_VERSION, "collection": self.collection,
+                 "embedding": self._embed_signature(), "files": files},
                 ensure_ascii=False,
             ),
             encoding="utf-8",
@@ -211,6 +238,8 @@ class QdrantBackend(RAGBackend):
     def _sync_locked(self, roots, cfg, full, files) -> SyncStats:
         stats = SyncStats()
         exists = self._collection_exists()
+        if exists:
+            self._check_embedding_model()
         manifest = self._load_manifest() if exists else {}
         if not exists:
             log.info("La colección %s no existe: se indexa todo desde cero.", self.collection)
@@ -274,6 +303,8 @@ class QdrantBackend(RAGBackend):
         """Indexa un fichero si ha cambiado. Devuelve True si ha creado puntos."""
         st = path.stat()
         prev = manifest.get(key)
+        if prev and prev.get("status") in ("error", "empty") and prev.get("extractor", 1) < EXTRACTOR_VERSION:
+            prev = None  # el extractor ha mejorado: se vuelve a intentar
         if prev and prev.get("size") == st.st_size and prev.get("mtime") == st.st_mtime:
             stats.unchanged += 1
             return False
@@ -287,7 +318,7 @@ class QdrantBackend(RAGBackend):
         # ejecución anterior no deja fragmentos duplicados.
         if exists:
             store.delete(ref_doc_id=_doc_id(key))
-        entry = {"sha256": digest, "size": st.st_size, "mtime": st.st_mtime}
+        entry = {"sha256": digest, "size": st.st_size, "mtime": st.st_mtime, "extractor": EXTRACTOR_VERSION}
         try:
             text = extract_text(path).strip()
         except Exception as exc:
@@ -345,6 +376,7 @@ class QdrantBackend(RAGBackend):
         """Recupera los *k* fragmentos más relevantes para *query*, con su origen."""
         if not self._collection_exists():
             return []
+        self._check_embedding_model()
         index = VectorStoreIndex.from_vector_store(self._store(), embed_model=self._embed())
         nodes = index.as_retriever(similarity_top_k=k).retrieve(query)
         results = []
