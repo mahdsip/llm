@@ -49,6 +49,7 @@ chmod +x myagent
 ### Descargar modelos
 
 ```bash
+ollama pull gpt-oss:20b        # modelo por defecto
 ollama pull qwen2.5-coder:14b
 ollama pull deepseek-r1:32b
 ollama pull glm4:9b
@@ -59,7 +60,8 @@ ollama pull qwen3-embedding:0.6b   # necesario para RAG
 
 ```bash
 cd myagent-local
-./myagent                              # menú interactivo
+./myagent                              # gpt-oss:20b (por defecto)
+./myagent --rag                        # con búsqueda en tus documentos
 ./myagent -m qwen                      # Qwen2.5-Coder 14B
 ./myagent -m deepseek                  # DeepSeek-R1 32B
 ./myagent -m glm                       # GLM-4 9B
@@ -75,7 +77,8 @@ cd myagent-local
 
 | Alias | Modelo Ollama | Parámetros | Uso recomendado |
 |---|---|---|---|
-| `qwen` | `qwen2.5-coder:14b` | 14 B | Código, depuración, scripts |
+| `gpt-oss` | `gpt-oss:20b` | 20 B MoE (3,6 B activos) | **Por defecto.** El único de la lista que ejecuta las herramientas de forma fiable vía Ollama |
+| `qwen` | `qwen2.5-coder:14b` | 14 B | Código y scripts. Escribe la llamada a la herramienta como texto en vez de ejecutarla |
 | `deepseek` | `deepseek-r1:32b` | 32 B | Razonamiento complejo, análisis |
 | `glm` | `glm4:9b` | 9 B | General + código, eficiente en VRAM (~6 GB) |
 | `glm-flash` | `glm-4.7-flash` | 30B MoE (3B activos) | Alta calidad, requiere ~16 GB VRAM |
@@ -414,7 +417,7 @@ Todas las variables son opcionales; los valores por defecto funcionan para un us
 |---|---|---|
 | `OLLAMA_HOST` | `http://localhost:11434` | URL del servidor Ollama |
 | `OLLAMA_FLASH_ATTENTION` | _(no definida)_ | `1` para forzar Flash Attention, `0` para desactivarla |
-| `MYAGENT_MODEL` | `qwen2.5-coder:14b` | Modelo Ollama completo (o alias) usado cuando no se pasa `-m` |
+| `MYAGENT_MODEL` | `gpt-oss:20b` | Modelo Ollama completo (o alias) usado cuando no se pasa `-m`. Ollama usa por defecto un contexto corto; para documentos largos, crea una variante con `PARAMETER num_ctx 32768` y pon aquí su nombre |
 | `QDRANT_URL` | `http://localhost:6333` | URL completa del servidor Qdrant |
 | `QDRANT_COLLECTION` | `myagent_docs_<modelo>` | Nombre de la colección de vectores (una por modelo de embeddings) |
 | `QDRANT_API_KEY` | _(de `<Private_Config_Dir>/qdrant.env`)_ | API key de Qdrant |

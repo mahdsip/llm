@@ -22,6 +22,7 @@ load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", ".env"),
 # Modelos disponibles
 # ---------------------------------------------------------------------------
 MODELS: dict[str, str] = {
+    "gpt-oss": "gpt-oss:20b",    # MoE 20B (3,6B activos): el único que usa bien las tools vía Ollama
     "qwen": "qwen2.5-coder:14b",
     "deepseek": "deepseek-r1:32b",
     "glm": "glm4:9b",            # 9B denso, ~6 GB VRAM (Q4) — recomendado
@@ -32,7 +33,10 @@ MODELS: dict[str, str] = {
 # Configuración de Ollama y modelo activo
 # ---------------------------------------------------------------------------
 OLLAMA_HOST: str = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-MYAGENT_MODEL: str = os.getenv("MYAGENT_MODEL", MODELS["qwen"])
+# gpt-oss por defecto: qwen2.5-coder y glm4 escriben la llamada a la herramienta
+# como texto en vez de ejecutarla. Con documentos largos conviene una variante con
+# más contexto (Modelfile con PARAMETER num_ctx 32768) y apuntar MYAGENT_MODEL a ella.
+MYAGENT_MODEL: str = os.getenv("MYAGENT_MODEL", MODELS["gpt-oss"])
 
 # ---------------------------------------------------------------------------
 # Configuración RAG — Qdrant (único backend soportado)

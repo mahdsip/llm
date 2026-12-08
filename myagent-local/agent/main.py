@@ -70,6 +70,11 @@ def _print_models() -> None:
     table.add_column("Descripción")
 
     table.add_row(
+        "gpt-oss",
+        "gpt-oss:20b",
+        "gpt-oss 20B — MoE (3,6B activos), usa bien las herramientas; modelo por defecto",
+    )
+    table.add_row(
         "qwen",
         "qwen2.5-coder:14b",
         "Qwen 2.5 Coder 14B — optimizado para código, 14B parámetros",
@@ -151,7 +156,7 @@ Nota RAG:
         "--model",
         metavar="MODELO",
         default=None,
-        help='Alias de modelo ("qwen", "deepseek", "glm", "glm-flash") o nombre completo de Ollama.',
+        help='Alias de modelo ("gpt-oss", "qwen", "deepseek", "glm", "glm-flash") o nombre completo de Ollama.',
     )
     parser.add_argument(
         "--rag",

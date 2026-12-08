@@ -3,6 +3,8 @@
 set -euo pipefail
 
 echo "[pull-models] Descargando modelos de lenguaje ..."
+ollama pull gpt-oss:20b
+echo "[pull-models] gpt-oss:20b listo."
 ollama pull qwen2.5-coder:14b
 echo "[pull-models] qwen2.5-coder:14b listo."
 
