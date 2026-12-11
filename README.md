@@ -62,7 +62,7 @@ ollama pull qwen3-embedding:0.6b   # necesario para RAG
 ```bash
 cd myagent-local
 ./myagent                              # gpt-oss:20b (por defecto)
-./myagent --rag                        # con búsqueda en tus documentos
+./myagent --rag                        # con búsqueda en tus documentos (o MYAGENT_RAG=1 en .env)
 ./myagent -m qwen                      # Qwen2.5-Coder 14B
 ./myagent -m deepseek                  # DeepSeek-R1 32B
 ./myagent -m glm                       # GLM-4 9B
@@ -114,6 +114,7 @@ Ollama gestiona Flash Attention automáticamente desde la versión 0.1.33. No ex
 
 | Variable | Valor | Efecto |
 |---|---|---|
+| `MYAGENT_RAG` | `0` | `1` para tener la búsqueda en documentos sin pasar `--rag`; `--no-rag` la desactiva en una sesión |
 | `MYAGENT_WARMUP` | `1` | Al arrancar procesa en segundo plano el prompt del sistema y las herramientas para que la primera respuesta sea rápida (`0` lo desactiva) |
 | `OLLAMA_FLASH_ATTENTION` | `1` | Fuerza Flash Attention aunque Ollama no lo detecte |
 | `OLLAMA_FLASH_ATTENTION` | `0` | Desactiva Flash Attention explícitamente |

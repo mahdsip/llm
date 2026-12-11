@@ -16,6 +16,7 @@ Ejemplos:
 """
 
 import argparse
+import os
 import sys
 
 from rich.console import Console
@@ -160,9 +161,9 @@ Nota RAG:
     )
     parser.add_argument(
         "--rag",
-        action="store_true",
-        default=False,
-        help="Activa la herramienta rag_search (requiere Qdrant).",
+        action=argparse.BooleanOptionalAction,
+        default=os.getenv("MYAGENT_RAG", "0") == "1",
+        help="Activa la herramienta rag_search (requiere Qdrant). Por defecto, según MYAGENT_RAG; --no-rag la desactiva.",
     )
     parser.add_argument(
         "--ingest",

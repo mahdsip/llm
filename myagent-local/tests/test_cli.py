@@ -74,3 +74,12 @@ def test_myagent_script_forwards_args_and_skips_ollama_for_subcommands():
     assert 'exec "$PYTHON" -m agent.main "$@"' in text
     out = subprocess.run(["bash", "-n", str(ROOT / "myagent")], capture_output=True)
     assert out.returncode == 0
+
+
+def test_rag_default_from_env(monkeypatch):
+    monkeypatch.setenv("MYAGENT_RAG", "1")
+    assert cli._build_parser().parse_args([]).rag is True
+    assert cli._build_parser().parse_args(["--no-rag"]).rag is False
+    monkeypatch.setenv("MYAGENT_RAG", "0")
+    assert cli._build_parser().parse_args([]).rag is False
+    assert cli._build_parser().parse_args(["--rag"]).rag is True
