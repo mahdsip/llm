@@ -546,6 +546,44 @@ def _dispatch(args: argparse.Namespace) -> int:
     return int(HANDLERS[key](args) or 0)
 
 
+def _start_warmup(agent, model_id: str):
+    """Procesa en segundo plano el prompt del sistema y las herramientas.
+
+    Ollama guarda en caché el comienzo del último prompt. Al enviar al arrancar el
+    mismo prompt del sistema y las mismas herramientas que la primera pregunta
+    (pidiendo un solo token), esa primera pregunta solo tiene que procesar el
+    mensaje del usuario. Si el usuario pregunta antes de que termine, Ollama la
+    pone en cola y reutiliza igualmente lo ya procesado.
+    Se desactiva con MYAGENT_WARMUP=0.
+    """
+    import asyncio
+    import os
+    import threading
+
+    if os.getenv("MYAGENT_WARMUP", "1") == "0":
+        return None
+    from strands.models.ollama import OllamaModel
+
+    warm_model = OllamaModel(host=OLLAMA_HOST, model_id=model_id, max_tokens=1)
+    tool_specs = agent.tool_registry.get_all_tool_specs()
+    system_prompt = agent.system_prompt
+
+    async def _run():
+        stream = warm_model.stream([{"role": "user", "content": [{"text": "."}]}], tool_specs, system_prompt)
+        async for _ in stream:
+            pass
+
+    def _worker():
+        try:
+            asyncio.run(_run())
+        except Exception:  # noqa: BLE001 - el precalentamiento nunca debe romper el chat
+            pass
+
+    t = threading.Thread(target=_worker, name="myagent-warmup", daemon=True)
+    t.start()
+    return t
+
+
 def _make_gated_bash_exec():
     """bash_exec con confirmación vía safety.gate (modo seguro o comando destructivo)."""
     from strands import tool as strands_tool
@@ -732,6 +770,7 @@ def main(argv: list[str] | None = None) -> None:
         f"[bold cyan]myagent[/bold cyan] — modelo: [green]{model_id}[/green]"
         + (" | [yellow]RAG activo[/yellow]" if args.rag else "")
     )
+    _start_warmup(agent, model_id)
     console.print("[dim]Escribe tu mensaje. 'exit' o 'quit' para salir.[/dim]\n")
 
     while True:

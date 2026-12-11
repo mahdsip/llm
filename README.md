@@ -44,6 +44,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 chmod +x myagent
+ln -sfn "$PWD/myagent" ~/.local/bin/myagent   # para lanzarlo desde cualquier carpeta
 ```
 
 ### Descargar modelos
@@ -72,6 +73,10 @@ cd myagent-local
 ```
 
 ---
+
+### Primera respuesta: precalentamiento
+
+Cada pregunta lleva el prompt del sistema y la descripción de todas las herramientas (unos 5.700 tokens con el MCP del homelab). Procesarlos es lo más lento de la primera respuesta. Al arrancar, `myagent` envía ese mismo comienzo a Ollama en segundo plano pidiendo un solo token; Ollama lo deja en caché y la primera pregunta solo procesa el mensaje del usuario. Medido con `gpt-oss` en una Iris Xe: **67 s → 8 s** si la pregunta llega cuando ya ha terminado (unos 50-60 s tras arrancar). Si preguntas antes, Ollama la pone en cola y aprovecha lo ya procesado. Ollama descarga el modelo tras 5 minutos sin uso (`OLLAMA_KEEP_ALIVE`) y entonces la caché se pierde.
 
 ## Modelos disponibles
 
@@ -109,6 +114,7 @@ Ollama gestiona Flash Attention automáticamente desde la versión 0.1.33. No ex
 
 | Variable | Valor | Efecto |
 |---|---|---|
+| `MYAGENT_WARMUP` | `1` | Al arrancar procesa en segundo plano el prompt del sistema y las herramientas para que la primera respuesta sea rápida (`0` lo desactiva) |
 | `OLLAMA_FLASH_ATTENTION` | `1` | Fuerza Flash Attention aunque Ollama no lo detecte |
 | `OLLAMA_FLASH_ATTENTION` | `0` | Desactiva Flash Attention explícitamente |
 

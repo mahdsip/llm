@@ -9,7 +9,8 @@
 #   myagent --list-models            # Ver modelos disponibles
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# readlink -f: funciona también a través de un enlace (p. ej. ~/.local/bin/myagent)
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 
 # ---- Verificar que Ollama está en marcha --------------------------
 # --help, --list-models y los subcomandos de configuración no necesitan Ollama
