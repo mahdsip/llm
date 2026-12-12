@@ -83,3 +83,16 @@ def test_rag_default_from_env(monkeypatch):
     monkeypatch.setenv("MYAGENT_RAG", "0")
     assert cli._build_parser().parse_args([]).rag is False
     assert cli._build_parser().parse_args(["--rag"]).rag is True
+
+
+def test_reasoning_warning_is_silenced_but_others_are_not(caplog):
+    import logging
+
+    cli._silence_reasoning_warning()
+    log = logging.getLogger("strands.models.ollama")
+    with caplog.at_level(logging.WARNING, logger="strands.models.ollama"):
+        log.warning("reasoningContent is not supported by Ollama | skipping content block")
+        log.warning("Location sources are not supported by Ollama | skipping content block")
+    msgs = [r.getMessage() for r in caplog.records]
+    assert not any("reasoningContent" in m for m in msgs)
+    assert any("Location sources" in m for m in msgs)

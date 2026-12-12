@@ -547,6 +547,22 @@ def _dispatch(args: argparse.Namespace) -> int:
     return int(HANDLERS[key](args) or 0)
 
 
+def _silence_reasoning_warning() -> None:
+    """Oculta solo el aviso "reasoningContent is not supported by Ollama".
+
+    gpt-oss devuelve su razonamiento en un bloque aparte; el conector de Ollama de
+    Strands no lo reenvía en los turnos siguientes y avisa cada vez. Es inofensivo
+    (se conservan preguntas, respuestas y resultados de herramientas).
+    """
+    import logging
+
+    class _Filter(logging.Filter):
+        def filter(self, record: logging.LogRecord) -> bool:
+            return "reasoningContent is not supported by Ollama" not in record.getMessage()
+
+    logging.getLogger("strands.models.ollama").addFilter(_Filter())
+
+
 def _start_warmup(agent, model_id: str):
     """Procesa en segundo plano el prompt del sistema y las herramientas.
 
@@ -771,6 +787,7 @@ def main(argv: list[str] | None = None) -> None:
         f"[bold cyan]myagent[/bold cyan] — modelo: [green]{model_id}[/green]"
         + (" | [yellow]RAG activo[/yellow]" if args.rag else "")
     )
+    _silence_reasoning_warning()
     _start_warmup(agent, model_id)
     console.print("[dim]Escribe tu mensaje. 'exit' o 'quit' para salir.[/dim]\n")
 
