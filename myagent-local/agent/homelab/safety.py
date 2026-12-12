@@ -31,7 +31,7 @@ def is_safe_mode() -> bool:
     return _safe_mode
 
 
-# Aprobación de las acciones de solo lectura para toda la conversación (respuesta "t").
+# Aprobación de las acciones de solo lectura para toda la conversación (respuesta "siempre").
 # Las acciones de escritura nunca la usan: siempre se pregunta.
 _session_read_approved: bool = False
 
@@ -159,14 +159,14 @@ def confirm_choice(prompt_text: str, allow_session: bool) -> str:
         console.print(prompt_text, markup=False, highlight=False)
         if allow_session:
             answer = console.input(
-                "[bold]¿Ejecutar? \\[s/N/t][/bold] [dim](t = sí a todo lo de solo lectura en esta conversación)[/dim]: "
+                "[bold]¿Ejecutar? \\[s/N/siempre][/bold] [dim](siempre = sí a todo lo de solo lectura en esta conversación)[/dim]: "
             )
         else:
             answer = console.input("[bold]¿Ejecutar? \\[s/N][/bold] [dim](escritura: se pregunta siempre)[/dim]: ")
     except (EOFError, KeyboardInterrupt):
         return "no"
     a = answer.strip().lower()
-    if allow_session and a in {"t", "todo", "todos", "a", "all"}:
+    if allow_session and a in {"siempre", "always"}:
         return "session"
     return "yes" if a in _AFFIRMATIVE else "no"
 
@@ -197,7 +197,7 @@ def gate(
     on or the command is destructive; the prompt shows target and full command.
 
     Lecturas (read_only, por defecto según is_read_only_command): se puede
-    contestar "t" para no volver a preguntar por lecturas en la conversación.
+    contestar "siempre" para no volver a preguntar por lecturas en la conversación.
     Escrituras y comandos destructivos: se pregunta siempre.
     """
     if safe_mode is None:
@@ -217,7 +217,7 @@ def gate(
     if confirm_fn is not None:
         return None if confirm_fn(prompt) else REJECTION_MESSAGE
     if not read_only or confirm is not _ORIGINAL_CONFIRM:
-        # Escritura (o confirm sustituido, p. ej. en tests): pregunta sí/no, sin "t".
+        # Escritura (o confirm sustituido, p. ej. en tests): pregunta sí/no, sin "siempre".
         return None if confirm(prompt) else REJECTION_MESSAGE
     choice = confirm_choice(prompt, allow_session=True)
     if choice == "session":

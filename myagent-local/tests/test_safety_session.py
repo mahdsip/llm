@@ -49,10 +49,10 @@ def _answers(monkeypatch, *answers):
 
 def test_session_approval_skips_later_reads_only(monkeypatch):
     asked = _answers(monkeypatch, "session", "yes")
-    assert safety.gate("local", "ls /tmp", safe_mode=True) is None          # pregunta, "t"
+    assert safety.gate("local", "ls /tmp", safe_mode=True) is None          # pregunta, "siempre"
     assert safety.gate("local", "df -h", safe_mode=True) is None            # ya no pregunta
     assert safety.gate("local", "rm /tmp/x", safe_mode=True) is None        # escritura: pregunta
-    assert [a for _, a in asked] == [True, False]                           # en escritura no hay "t"
+    assert [a for _, a in asked] == [True, False]                           # en escritura no hay "siempre"
 
 
 def test_write_is_always_asked_even_after_session_approval(monkeypatch):
@@ -71,10 +71,12 @@ def test_destructive_is_never_a_read(monkeypatch):
 
 
 def test_session_answer_not_offered_for_writes(monkeypatch):
-    monkeypatch.setattr(safety.console, "input", lambda *a, **k: "t")
+    monkeypatch.setattr(safety.console, "input", lambda *a, **k: "siempre")
     assert safety.confirm_choice("x", allow_session=False) == "no"
     assert safety.confirm_choice("x", allow_session=True) == "session"
-    assert safety.confirm("x") is False  # en escritura "t" no vale como sí
+    assert safety.confirm("x") is False  # en escritura "siempre" no vale como sí
+    monkeypatch.setattr(safety.console, "input", lambda *a, **k: "t")
+    assert safety.confirm_choice("x", allow_session=True) == "no"  # "t" ya no es una opción
 
 
 def test_mcp_tool_classification():
