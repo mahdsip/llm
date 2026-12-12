@@ -101,7 +101,7 @@ def test_transfer_unknown_alias(env):
 
 
 def test_transfer_rejected_skips_subprocess(env, monkeypatch):
-    monkeypatch.setattr(rt.safety, "gate", lambda a, c: "REJECTED")
+    monkeypatch.setattr(rt.safety, "gate", lambda a, c, **k: "REJECTED")
     assert rt.remote_file_transfer("pidata", "a", "/b", "upload") == "REJECTED"
     assert env["calls"] == []
 

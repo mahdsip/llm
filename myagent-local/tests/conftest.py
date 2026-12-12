@@ -47,3 +47,13 @@ def _no_local_embedding_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     """El .env local (cargado por agent.config) no debe cambiar el resultado de los tests."""
     for var in ("MYAGENT_EMBED_LEGACY_NO_PREFIX", "EMBED_QUERY_PREFIX", "EMBED_DOC_PREFIX"):
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_session_read_approval():
+    """La aprobación de lecturas para la conversación es global: se limpia en cada test."""
+    from agent.homelab import safety
+
+    safety.approve_reads_for_session(False)
+    yield
+    safety.approve_reads_for_session(False)

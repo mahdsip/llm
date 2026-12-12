@@ -152,7 +152,7 @@ def remote_file_transfer(
         argv = build_scp_argv(host, local_path, remote_path, direction, admin_key_path())
         shown = f"scp {direction} {local_path} <-> {remote_path}"
         safety.console.print(f"{alias}: {shown}", markup=False, highlight=False)
-        rejection = safety.gate(alias, shown)
+        rejection = safety.gate(alias, shown, read_only=False)
         if rejection is not None:
             return rejection
         return _run(argv, alias, shown, "La transferencia")

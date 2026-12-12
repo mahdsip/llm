@@ -305,7 +305,18 @@ El agente dispone de la herramienta `bash_exec`, que puede ejecutar cualquier co
 - Acceder a la red desde la terminal.
 
 **Modo seguro (predeterminado) y `--unsafe`**
-El modo seguro está activo por defecto: el agente pide confirmación `[s/N]` antes de ejecutar cada comando con `bash_exec`. Los comandos destructivos piden confirmación siempre. Para desactivarlo explícitamente usa `--unsafe`: `./myagent --unsafe -m qwen`. El flag `--safe` se conserva como alias obsoleto sin efecto.
+
+Cada acción se clasifica como **lectura** o **escritura** antes de ejecutarse:
+
+| Tipo | Ejemplos | Pregunta |
+|---|---|---|
+| Lectura | `ls`, `cat`, `grep`, `df`, `systemctl status`, `git log`, herramientas MCP de consulta | `[s/N/t]`: con `t` no se vuelve a preguntar por lecturas en esa conversación (el comando se sigue mostrando) |
+| Escritura | `file_write`, `scp`, redirecciones `>`/`>>`, `rm`, `git commit`, `systemctl restart`, MCP que modifican (`ha_control`, `nc_add_task`…) | `[s/N]` **siempre** |
+| Destructiva | `rm -rf`, `reboot`, `mkfs`, cortafuegos, usuarios… | `[s/N]` siempre, también con `--unsafe` |
+
+La clasificación es conservadora: un comando es de lectura solo si cada tramo (`|`, `&&`, `;`) empieza por un programa de una lista de solo lectura, sin opciones que escriban (`sed -i`, `find -delete`, `git branch -D`…) y sin redirecciones a fichero. Cualquier otra cosa (`sudo`, `$(…)`, `curl`, `python -c`, programas desconocidos) cuenta como escritura. En las herramientas MCP decide el nombre: un verbo de escritura (`add`, `create`, `control`, `complete`…) o un nombre desconocido cuentan como escritura. Implementación y listas: `agent/homelab/safety.py` e `is_read_only_mcp_tool` en `agent/homelab/mcp_tools.py`.
+
+`--unsafe` desactiva las preguntas salvo para las acciones destructivas: `./myagent --unsafe -m qwen`. El flag `--safe` se conserva como alias obsoleto sin efecto.
 
 `bash_exec` está diseñado para uso **local y personal**, con el usuario presente en la sesión. No lo expongas a entradas no confiables ni lo ejecutes en servidores compartidos o con permisos elevados. El timeout de 30 s y el truncado de salida limitan el impacto de bucles o salidas masivas, pero no la superficie de ataque general.
 
@@ -406,7 +417,7 @@ Ejemplo: `./myagent repo-setup .` y después `./myagent scan-history .`.
 
 ### Modo seguro y `--unsafe`
 
-El modo seguro es el predeterminado: cada `bash_exec` pide confirmación `[s/N]` y los comandos destructivos siempre la piden. `--unsafe` lo desactiva (`./myagent --unsafe`).
+El modo seguro es el predeterminado: las lecturas preguntan `[s/N/t]` (con `t`, solo una vez por conversación) y las escrituras y comandos destructivos preguntan siempre. `--unsafe` desactiva las preguntas salvo las destructivas. Ver *Seguridad*.
 
 ---
 

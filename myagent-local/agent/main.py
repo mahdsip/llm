@@ -626,6 +626,39 @@ def _make_gated_bash_exec():
     return bash_exec
 
 
+def _make_gated_file_write():
+    """file_write con confirmación siempre: es una acción de escritura."""
+    from strands import tool as strands_tool
+
+    from agent.homelab import safety
+    from agent.tools import file_write as real_file_write
+
+    @strands_tool
+    def file_write(path: str, content: str) -> str:
+        """Escribe o sobreescribe el contenido completo de un fichero (pide confirmación siempre).
+
+        Crea el fichero y los directorios padre si no existen. Úsalo solo cuando el
+        usuario haya pedido explícitamente crear o modificar un fichero.
+
+        Args:
+            path: Ruta al fichero (absoluta o relativa al directorio actual).
+            content: Contenido completo a escribir en el fichero.
+
+        Returns:
+            Mensaje de confirmación con ruta absoluta y número de caracteres escritos.
+        """
+        import os
+
+        preview = content if len(content) <= 400 else content[:400] + f"\n… ({len(content)} caracteres)"
+        shown = f"escribir {os.path.abspath(os.path.expanduser(path))}\n{preview}"
+        rejection = safety.gate("local", shown, read_only=False, safe_mode=True)
+        if rejection is not None:
+            return rejection
+        return real_file_write(path, content)
+
+    return file_write
+
+
 # ------------------------------------------------------------ homelab en el chat
 def _notes_path():
     """Ruta local de las Homelab_Notes (variable de entorno o `notes_path` en el
@@ -743,7 +776,7 @@ def main(argv: list[str] | None = None) -> None:
         args.rag = True
 
     # Herramientas disponibles
-    tools: list = [bash_exec, file_read, file_write, list_dir]
+    tools: list = [bash_exec, file_read, _make_gated_file_write(), list_dir]
 
     # Modo seguro por defecto; --unsafe es la única forma de desactivarlo.
     from agent.homelab import safety

@@ -26,6 +26,24 @@ PARKED_DONE_PREFIX = "Acción confirmada por el usuario en el terminal."
 _NAME_RE = re.compile(r"[^A-Za-z0-9_-]")
 
 
+# Verbos que indican que una herramienta MCP modifica algo. Ante la duda, escritura.
+_MCP_WRITE_VERB = re.compile(
+    r"(^|_)(control|add|create|complete|delete|remove|update|set|send|write|post|put|"
+    r"edit|move|rename|toggle|turn|start|stop|restart|run|exec|play|pause|upload|import|confirm)(_|$)"
+)
+_MCP_READ_VERB = re.compile(
+    r"(^|_)(list|get|search|state|status|history|overview|summary|agenda|tasks|calendars|find|"
+    r"was|where|recently|continue|watch|now|on|albums|people|observations|conditions|"
+    r"medications|allergies|immunizations|reports|documents|patients|active|chargers|runs|trips?|metric|devices?)(_|$)"
+)
+
+
+def is_read_only_mcp_tool(tool_name: str) -> bool:
+    """True si la herramienta solo consulta. Ante la duda, False (se pregunta siempre)."""
+    name = tool_name.lower()
+    return not _MCP_WRITE_VERB.search(name) and bool(_MCP_READ_VERB.search(name))
+
+
 def _args_text(args: dict) -> str:
     return json.dumps(args, ensure_ascii=True, sort_keys=True, default=str)
 
@@ -86,7 +104,10 @@ def run_mcp_tool(
         if is_confirm_tool(tool_name):  # defence in depth; manager also rejects
             return f"[Error] Tool '{tool_name}' is not available to the model"
         rejection = safety.gate(
-            alias, f"{tool_name} {_args_text(args)}", confirm_fn=confirm_fn
+            alias,
+            f"{tool_name} {_args_text(args)}",
+            read_only=is_read_only_mcp_tool(tool_name),
+            confirm_fn=confirm_fn,
         )
         if rejection is not None:
             return rejection
